@@ -9,6 +9,7 @@ import numpy as np
 import torch
 import random
 from plyfile import PlyData
+import open3d.core as o3c 
 from torch.utils.data import Dataset
 from collections.abc import Mapping, Sequence
 from torch.utils.data.dataloader import default_collate
@@ -18,12 +19,14 @@ logger = logging.getLogger(__name__)
 
 
 class SyntheticRoomDataset(Dataset):
-    def __init__(self, dataset_folder, transforms=None, split="train", sample_points=True):
+    def __init__(self, dataset_folder, voxel_size, block_resolution, scale, transforms=None, split="train"):
         super().__init__()
         
         self.dataset_folder = dataset_folder
+        self.block_size = voxel_size * block_resolution
+        self.block_resolution = block_resolution
+        self.scale = scale
         self.transform = Compose(transforms)
-        self.sample_points = sample_points
         
         categories = os.listdir(dataset_folder)
         categories = [c for c in categories
@@ -119,36 +122,43 @@ class SyntheticRoomDataset(Dataset):
             self.models[idx]['model']
         )
         
-        points_iou_paths = glob(os.path.join(path, "points_iou", "*.npz"))
+        # Input files
+        point_cloud_paths = glob(os.path.join(path, "pointcloud", "*.npz"))
+        selected_path = random.choice(point_cloud_paths)
+        pointcloud_dict = np.load(selected_path)
+
+        points = pointcloud_dict['points'].astype(np.float32)  # input point range （-0.5, 0.5）
+        points = (points + 0.5) * self.scale  # rescale to (0, scale)
+        # normals = pointcloud_dict['normals'].astype(np.float32) # not used by now
         
-        if self.sample_points:
-            # randomly sample one point cloud
-            selected_path = random.choice(points_iou_paths)
-            points, semantics = self.__load_file(selected_path)
-            
-        else:
-            points_l = []
-            semantics_l = []
-            for points_path in points_iou_paths:
-                points, semantics = self.__load_file(points_path)
-                points_l.append(points)
-                semantics_l.append(semantics)
-            
-            points = np.concatenate(points_l, axis=0)
-            semantics = np.concatenate(semantics_l, axis=0)
+        # Ground truth files
+        gt_file_path = path + "_voxel_512_res_16.npz"
+        hashmap = o3c.HashMap.load(gt_file_path)
+    
+        block_coords = hashmap.key_tensor().numpy() # N, 3 
+        # block_values = hashmap.value_tensor(0).numpy() # N, 16, 16, 16
+        semantics = hashmap.value_tensor(1).numpy() # N, 16, 16, 16
         
-        # -1 wall; max_index, empty_classes  --> 0 empty_classes, 1 wall; 2 '04256520', 3 '03636649', 4 '03001627', 5 '04379243', 6 '02933112'
+        # -2 empty -1 wall, 0~6,  --> 0 empty_classes, 1 wall; 2 '04256520', 3 '03636649', 4 '03001627', 5 '04379243', 6 '02933112'
         semantics += 2
-        empty_classes = semantics.max()
-        semantics = np.where(semantics == empty_classes, 0, semantics)
         
-        vertex_data = PlyData.read(os.path.join(path, "pointcloud0.ply")).elements[0].data
-        lidar_input = np.column_stack((vertex_data['x'], vertex_data['y'], vertex_data['z']))  # around 7w
+        # convert block coords to real coords
+        block_mins = block_coords * self.block_size  # Shape: (B, 3)
+        
+        coords = np.linspace(0, self.block_size, self.block_resolution, endpoint=False)
+        x_rel, y_rel, z_rel = np.meshgrid(coords, coords, coords, indexing='ij')
+        relative_points = np.stack([x_rel, y_rel, z_rel], axis=-1).reshape(-1, 3)  # (R³, 3) where R=block_resolution
+        
+        sample_points = block_mins[:, np.newaxis, :] + relative_points[np.newaxis, :, :]  # (B, R³, 3)  # range (0, 512)
+        sample_points = sample_points.reshape(-1, 3) # (B*R³, 3)
+        semantics = semantics.reshape(-1).astype(np.longlong)  #    N, 16, 16, 16 -> N * 16 * 16 * 16
+        # sample the GT points
+        
         
         data_dict = dict(
-            coord = lidar_input / (1.1 + 10e-6) * self.global_scale, # (N, 3) # systhetic room has a default padding of 0.1
+            coord = points, # (N, 3) input point cloud
             name = self.models[idx]['category'] + self.models[idx]['model'],
-            sample_points = points.astype(np.float32) / (1.1 + 10e-6) * self.global_scale, # (S, 3)
+            sample_points = sample_points, # (S, 3)
             semantics = semantics, # (S, 1)
         )
         data_dict = self.transform(data_dict)
@@ -156,22 +166,25 @@ class SyntheticRoomDataset(Dataset):
 
 
 def build_synthetic_room(args):
-    return SyntheticRoomDataset(args.root_path, args.transforms, args.split, args.global_scale, args.sample_points)
+    return SyntheticRoomDataset(args.root_path, args.voxel_size, args.block_resolution, args.scale, args.transforms, args.split)
     
     
 if __name__ == "__main__":
     
-    data_root_path = "/data/datasets/conv_occupancy_data/synthetic_room_dataset"
+    data_root_path = "/data/datasets/synthetic_room_dataset_with_meshes"
 
     transforms = [
-            dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[0, 0, 0], p=0.5),   # 随机旋转可能造成点超过范围 
+            dict(type="SubsamplePoints", num_points=1000000, keys=["sample_points", "semantics"]), # 先采样，减少后续增广的计算量
+            dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[256, 256, 256], p=0.5),   # 随机旋转可能造成点超过范围 
             dict(type="RandomScale", scale=[0.9, 1.0]),
             dict(type="RandomFlip", p=0.5),
-            dict(type="RandomJitter", sigma=0.005, clip=0.02),
+            dict(type="RandomJitter", sigma=10, clip=20),  # 这个就是加噪音, 
+            dict(type="FilterPointCloud", points_range=[0, 0, 0, 512, 512, 512]), # 过滤掉范围外的点
+            dict(type="SubsamplePoints", num_points=10000, keys=["coord"]), #必须要先 filter 再 subsample
             dict(
                 type="GridSample",
-                grid_size=0.1,
-                points_range=[-10, -10, -10, 10, 10, 10],
+                grid_size=1,
+                points_range=[0, 0, 0, 512, 512, 512],
                 hash_type="fnv",
                 mode="train",
                 return_grid_coord=True,
@@ -189,7 +202,7 @@ if __name__ == "__main__":
             ),
         ]
     
-    dataset_train = SyntheticRoomDataset(data_root_path, transforms=transforms, split="train", sample_points=True)
+    dataset_train = SyntheticRoomDataset(data_root_path, voxel_size=1, block_resolution=16, scale=512, transforms=transforms, split="train")
     
     from tqdm import tqdm
     from torch.utils.data import DataLoader
@@ -200,6 +213,7 @@ if __name__ == "__main__":
     
     max_semantic = 0
     for data in tqdm(data_loader_train):
+        # print(data['coord'].shape)
         pass
     print("max_semantic: {}".format(max_semantic))
        

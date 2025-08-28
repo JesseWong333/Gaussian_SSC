@@ -340,24 +340,34 @@ class RandomScale(object):
 
 @TRANSFORMS.register_module()
 class RandomFlip(object):
-    def __init__(self, p=0.5):
+    def __init__(self, p=0.5, center=None):
         self.p = p
+        self.center = center
 
-    def __call__(self, data_dict):
+    def __call__(self, data_dict):     
+        assert "coord" in data_dict.keys()
+        if self.center is None and "coord":
+            coord_min = data_dict["coord"].min(axis=0)
+            coord_max = data_dict["coord"].max(axis=0)
+            center = (coord_min + coord_max) / 2
+        else:
+            center = np.array(self.center)
+
         if np.random.rand() < self.p:
             if "coord" in data_dict.keys():
-                data_dict["coord"][:, 0] = -data_dict["coord"][:, 0]
+                data_dict["coord"][:, 0] = 2 * center[0] - data_dict["coord"][:, 0]
             if "normal" in data_dict.keys():
                 data_dict["normal"][:, 0] = -data_dict["normal"][:, 0]
             if "sample_points" in data_dict.keys():
-                data_dict["sample_points"][:, 0] = -data_dict["sample_points"][:, 0]
+                data_dict["sample_points"][:, 0] = 2 * center[0] - data_dict["sample_points"][:, 0]
+        
         if np.random.rand() < self.p:
             if "coord" in data_dict.keys():
-                data_dict["coord"][:, 1] = -data_dict["coord"][:, 1]
+                data_dict["coord"][:, 1] = 2 * center[1] - data_dict["coord"][:, 1]
             if "normal" in data_dict.keys():
                 data_dict["normal"][:, 1] = -data_dict["normal"][:, 1]
             if "sample_points" in data_dict.keys():
-                data_dict["sample_points"][:, 1] = -data_dict["sample_points"][:, 1]
+                data_dict["sample_points"][:, 1] = 2 * center[1] - data_dict["sample_points"][:, 1]
         return data_dict
 
 
@@ -811,6 +821,38 @@ class ElasticDistortion(object):
                     )
         return data_dict
 
+@TRANSFORMS.register_module()
+class FilterPointCloud(object):
+    def __init__(self, points_range=None):
+        self.points_range = points_range
+        assert self.points_range is not None, "points_range must be specified"
+        self.min_range = np.array(self.points_range[:3])
+        self.max_range = np.array(self.points_range[3:])
+        
+    def __call__(self, data_dict):
+        """
+        Filter points based on the specified points range.
+        This method is called before the main __call__ method.
+        """
+        assert "coord" in data_dict.keys()    
+          
+        # filter out points outside the range
+        mask = np.all(
+            (data_dict["coord"] >= self.min_range) & 
+            (data_dict["coord"] < self.max_range),
+            axis=1
+        )
+        data_dict['coord'] = data_dict['coord'][mask]
+        
+        if "sample_points" in data_dict:
+            sam_mask = np.all(
+                (data_dict["sample_points"] >= self.min_range) & 
+                (data_dict["sample_points"] < self.max_range), 
+                axis=1
+            )
+            data_dict['sample_points'] = data_dict['sample_points'][sam_mask]
+            data_dict['semantics'] = data_dict['semantics'][sam_mask]
+        return data_dict
 
 @TRANSFORMS.register_module()
 class GridSample(object):
@@ -840,37 +882,12 @@ class GridSample(object):
         self.min_range = np.array(self.points_range[:3])
         self.max_range = np.array(self.points_range[3:])
 
-    def filter_points(self, data_dict): 
-        """
-        Filter points based on the specified points range.
-        This method is called before the main __call__ method.
-        """
-        assert "coord" in data_dict.keys()    
-          
-        # filter out points outside the range
-        mask = np.all(
-            (data_dict["coord"] >= self.min_range) & 
-            (data_dict["coord"] < self.max_range),
-            axis=1
-        )
-        data_dict['coord'] = data_dict['coord'][mask]
-        
-        if "sample_points" in data_dict:
-            sam_mask = np.all(
-                (data_dict["sample_points"] >= self.min_range) & 
-                (data_dict["sample_points"] < self.max_range), 
-                axis=1
-            )
-            data_dict['sample_points'] = data_dict['sample_points'][sam_mask]
-            data_dict['semantics'] = data_dict['semantics'][sam_mask]
-        return data_dict
+    
     def __call__(self, data_dict):
         assert "coord" in data_dict.keys()
  
         # filter out points outside the range
-      
-        data_dict = self.filter_points(data_dict)
-        
+         
         scaled_coord = data_dict["coord"] / np.array(self.grid_size)
         grid_coord = np.floor(scaled_coord).astype(int)
         # min_coord = grid_coord.min(0)
@@ -1235,6 +1252,28 @@ class InstanceParser(object):
         return data_dict
 
 
+@TRANSFORMS.register_module()
+class SubsamplePoints(object):
+    def __init__(self, num_points, keys=["coord"]):
+        self.num_points = num_points
+        self.keys = keys
+
+    def __call__(self, data_dict):
+        for key in self.keys:
+            assert key in data_dict.keys()
+        
+        N = data_dict[self.keys[0]].shape[0]
+        
+        if N <= self.num_points:
+            return data_dict
+        
+        indices = np.random.randint(N, size=self.num_points)
+        for key in self.keys:
+            data_dict[key] = data_dict[key][indices]
+
+        return data_dict
+
+    
 class Compose(object):
     def __init__(self, cfg=None):
         self.cfg = cfg if cfg is not None else []

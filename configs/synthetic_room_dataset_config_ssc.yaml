@@ -8,13 +8,13 @@ dist_url: 'env://'
 device: 'cuda'
 seed: 42
 
-lr: 1e-5
-lr_backbone: 1e-5
-weight_decay: 1e-8
+lr: 1e-8
+lr_backbone: 1e-8
+weight_decay: 0
 start_epoch: 0
 epochs: 300
 lr_drop: 200
-clip_max_norm: 1
+clip_max_norm: 0.1
 
 # dataset
 batch_size: 4
@@ -27,30 +27,41 @@ eval: null
 dataset:
   type: "synthetic_room"
   root_path: "/data/datasets/synthetic_room_dataset_with_meshes"
-  # split: "train"
-  global_scale: 20
-  sample_points: true
+  voxel_size: 1
+  block_resolution: 16
+  scale: 512  # scale the input points from (-0.5,
   transforms:
-    - type: "RandomRotate"
-      angle: [-1, 1]
-      axis: "z"
-      center: [0, 0, 0]
-      p: 0.5
+    - type: "SubsamplePoints"
+      keys: ["sample_points", "semantics"]
+      num_points: 1000000
 
-    - type: "RandomScale"
-      scale: [0.8, 1.0]
+    # - type: "RandomRotate"
+    #   angle: [-1, 1]
+    #   axis: "z"
+    #   center: [256, 256, 256]
+    #   p: 0.5
+
+    # - type: "RandomScale"
+    #   scale: [0.9, 1.0]
 
     - type: "RandomFlip"
       p: 0.5
 
     - type: "RandomJitter"
-      sigma: 0.005
-      clip: 0.02
+      sigma: 10
+      clip: 20
+    
+    - type: "FilterPointCloud"
+      points_range: [0, 0, 0, 512, 512, 512]
+
+    - type: "SubsamplePoints"
+      keys: ["coord"]
+      num_points: 10000
 
     - type: "GridSample"
-      grid_size: 0.1
+      grid_size: 1
       hash_type: "fnv"
-      points_range: [-10., -10., -10., 10, 10, 10]
+      points_range: [0, 0, 0, 512, 512, 512]
       # model: "train"
       return_grid_coord: true
       return_displacement: false
@@ -65,9 +76,9 @@ dataset:
 
 # model
 model:
-  type: "gaussian_ssc_no_query"
+  type: "gaussian_ssc_wo_padding"
 
-  N_points: 2000 # Number of gaussian points
+  Num_points_per_block: 12 # Number of gaussian per block
   N_classes: 7 # Number of classes
   embed_dims: 384
   nheads: 8
@@ -86,7 +97,7 @@ model:
   BLOCK_W: 16
   BLOCK_H: 16
   BLOCK_L: 16
-  lidar_mins: [-10., -10., -10.]
+  lidar_mins: [0., 0., 0.]
 
   backbone:
     type: "PT-v3m1"

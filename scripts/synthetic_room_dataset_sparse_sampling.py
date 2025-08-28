@@ -198,7 +198,7 @@ for n in n_objects:
     for file_path in tqdm(file_list):
         file_name = os.path.basename(file_path).split('.')[0]
         mesh = trimesh.load(file_path, force='mesh')
-        scale = 0.9
+        scale = 1.0
         # for normalized geometry scene
         scene = trimesh.load(file_path, process=False, force='scene')
         meshes = []

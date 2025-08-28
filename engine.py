@@ -46,7 +46,14 @@ def train_one_epoch(model: torch.nn.Module, criterion: torch.nn.Module,
             sys.exit(1)
 
         optimizer.zero_grad()
-        loss_value.backward()
+        loss_value.backward()    
+        
+        # debug
+        # for name, param in model.named_parameters():
+        #     print(f"{name}_: {param.grad.max()}")
+        #     if param.grad.isnan().any():
+        #         pass
+        torch.autograd.set_detect_anomaly(True)
         if max_norm > 0:
             torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
         optimizer.step()
