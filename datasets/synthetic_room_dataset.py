@@ -128,7 +128,7 @@ class SyntheticRoomDataset(Dataset):
         pointcloud_dict = np.load(selected_path)
 
         points = pointcloud_dict['points'].astype(np.float32)  # input point range （-0.5, 0.5）
-        points = (points + 0.5) * self.scale  # rescale to (0, scale)
+        # points = (points + 0.5) * self.scale  # rescale to (0, scale)
         # normals = pointcloud_dict['normals'].astype(np.float32) # not used by now
         
         # Ground truth files
@@ -152,16 +152,16 @@ class SyntheticRoomDataset(Dataset):
         sample_points = block_mins[:, np.newaxis, :] + relative_points[np.newaxis, :, :]  # (B, R³, 3)  # range (0, 512)
         sample_points = sample_points.reshape(-1, 3) # (B*R³, 3)
         semantics = semantics.reshape(-1).astype(np.longlong)  #    N, 16, 16, 16 -> N * 16 * 16 * 16
-        # sample the GT points
         
         
         data_dict = dict(
             coord = points, # (N, 3) input point cloud
             name = self.models[idx]['category'] + self.models[idx]['model'],
-            sample_points = sample_points, # (S, 3)
+            sample_points = sample_points / self.scale - 0.5, # (S, 3)
             semantics = semantics, # (S, 1)
         )
-        data_dict = self.transform(data_dict)
+        data_dict = self.transform(data_dict)    
+        data_dict['sample_points'] = (data_dict['sample_points'] + 0.5) * self.scale
         return data_dict
 
 
@@ -175,20 +175,16 @@ if __name__ == "__main__":
 
     transforms = [
             dict(type="SubsamplePoints", num_points=1000000, keys=["sample_points", "semantics"]), # 先采样，减少后续增广的计算量
-            dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[256, 256, 256], p=0.5),   # 随机旋转可能造成点超过范围 
+            dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[0., 0., 0.], p=0.5),   # 随机旋转可能造成点超过范围 
             dict(type="RandomScale", scale=[0.9, 1.0]),
             dict(type="RandomFlip", p=0.5),
             dict(type="RandomJitter", sigma=10, clip=20),  # 这个就是加噪音, 
-            dict(type="FilterPointCloud", points_range=[0, 0, 0, 512, 512, 512]), # 过滤掉范围外的点
+            dict(type="FilterPointCloud", points_range=[-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), # 过滤掉范围外的点
             dict(type="SubsamplePoints", num_points=10000, keys=["coord"]), #必须要先 filter 再 subsample
             dict(
                 type="GridSample",
-                grid_size=1,
-                points_range=[0, 0, 0, 512, 512, 512],
-                hash_type="fnv",
-                mode="train",
-                return_grid_coord=True,
-                return_displacement=False,
+                grid_size=1/32,
+                points_range=[-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
             ),
             dict(type="ToTensor"),
             dict(
@@ -197,6 +193,7 @@ if __name__ == "__main__":
                 feat_keys=("coord",),
                 offset_keys_dict={
                     "offset": "coord",
+                    "offset_grid": "grid_coord",
                     "offset_sampling": "sample_points",
                 },
             ),
@@ -207,7 +204,7 @@ if __name__ == "__main__":
     from tqdm import tqdm
     from torch.utils.data import DataLoader
     
-    data_loader_train = DataLoader(dataset_train, batch_size=1,
+    data_loader_train = DataLoader(dataset_train, batch_size=4,
                                    collate_fn=dataset_train.collate_fn,
                                    num_workers=2)
     

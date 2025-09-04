@@ -182,6 +182,9 @@ class MetricLogger(object):
                 "{}: {}".format(name, str(meter))
             )
         return self.delimiter.join(loss_str)
+    
+    def get_log_dict(self):
+        return {name:meter.value for name, meter in self.meters.items()}
 
     def synchronize_between_processes(self):
         for meter in self.meters.values():
@@ -190,7 +193,7 @@ class MetricLogger(object):
     def add_meter(self, name, meter):
         self.meters[name] = meter
 
-    def log_every(self, iterable, print_freq, header=None):
+    def log_every(self, iterable, print_freq, wandbrun, header=None):
         i = 0
         if not header:
             header = ''
@@ -224,6 +227,7 @@ class MetricLogger(object):
             yield obj
             iter_time.update(time.time() - end)
             if i % print_freq == 0 or i == len(iterable) - 1:
+                wandbrun.log(self.get_log_dict())
                 eta_seconds = iter_time.global_avg * (len(iterable) - i)
                 eta_string = str(datetime.timedelta(seconds=int(eta_seconds)))
                 if torch.cuda.is_available():

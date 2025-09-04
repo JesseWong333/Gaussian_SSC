@@ -19,10 +19,10 @@ import torch_scatter
 from timm.models.layers import DropPath
 from collections import OrderedDict
 
-try:
-    import flash_attn
-except ImportError:
-    flash_attn = None
+# try:
+#     import flash_attn
+# except ImportError:
+flash_attn = None
 
 from .serialization import encode
 

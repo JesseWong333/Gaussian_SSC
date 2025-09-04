@@ -1,4 +1,4 @@
-name: synthetic_room_dataset
+name: synthetic_room_dataset_lr_1e-4_batch_4_random_aug
 
 output_dir: "./exp/gaussian_ssc_random_rotate"
 
@@ -8,8 +8,8 @@ dist_url: 'env://'
 device: 'cuda'
 seed: 42
 
-lr: 1e-8
-lr_backbone: 1e-8
+lr: 1e-5
+lr_backbone: 1e-5
 weight_decay: 0
 start_epoch: 0
 epochs: 300
@@ -29,49 +29,46 @@ dataset:
   root_path: "/data/datasets/synthetic_room_dataset_with_meshes"
   voxel_size: 1
   block_resolution: 16
-  scale: 512  # scale the input points from (-0.5,
+  scale: 512
   transforms:
     - type: "SubsamplePoints"
       keys: ["sample_points", "semantics"]
       num_points: 1000000
 
-    # - type: "RandomRotate"
-    #   angle: [-1, 1]
-    #   axis: "z"
-    #   center: [256, 256, 256]
-    #   p: 0.5
+    - type: "RandomRotate"
+      angle: [-1, 1]
+      axis: "z"
+      center: [0., 0., 0.]
+      p: 0.5
 
-    # - type: "RandomScale"
-    #   scale: [0.9, 1.0]
+    - type: "RandomScale"
+      scale: [0.9, 1.0]
 
     - type: "RandomFlip"
       p: 0.5
 
-    - type: "RandomJitter"
-      sigma: 10
-      clip: 20
+    # - type: "RandomJitter"
+    #   sigma: 10
+    #   clip: 20
     
     - type: "FilterPointCloud"
-      points_range: [0, 0, 0, 512, 512, 512]
+      points_range: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]
 
     - type: "SubsamplePoints"
       keys: ["coord"]
       num_points: 10000
 
     - type: "GridSample"
-      grid_size: 1
-      hash_type: "fnv"
-      points_range: [0, 0, 0, 512, 512, 512]
-      # model: "train"
-      return_grid_coord: true
-      return_displacement: false
-
+      grid_size: 0.03125 # 1/32
+      points_range: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]
+   
     - type: "ToTensor"
     - type: "Collect"
-      keys: ["coord", "grid_coord", "sample_points", "semantics", "sparse_shape"]
+      keys: ["coord", "grid_coord", "sample_points", "semantics"]
       feat_keys: ["coord"]
       offset_keys_dict:
         offset: "coord"
+        offset_grid: "grid_coord"
         offset_sampling: "sample_points"
 
 # model
@@ -80,7 +77,8 @@ model:
 
   Num_points_per_block: 12 # Number of gaussian per block
   N_classes: 7 # Number of classes
-  embed_dims: 384
+
+  embed_dims: 768
   nheads: 8
   dim_feedforward: 1024
   dropout: 0.1
@@ -99,48 +97,27 @@ model:
   BLOCK_L: 16
   lidar_mins: [0., 0., 0.]
 
-  backbone:
-    type: "PT-v3m1"
-    in_channels: 3
-    order:
-      - "z"
-      - "z-trans"
-      - "hilbert"
-      - "hilbert-trans"
-    stride: [2, 2, 2, 2] # 第一个 encoder 没有 stride
-    enc_depths: [2, 4, 6, 6, 6]
-    enc_channels: [32, 64, 128, 256, 384]
-    enc_num_head: [2, 4, 8, 16, 16]
-    enc_patch_size: [1024, 1024, 1024, 512, 256]
-
-    # dec_depths: [2, 2, 2, 2]
-    # dec_channels: [64, 64, 128, 256]
-    # dec_num_head: [4, 4, 8, 16]
-    # dec_patch_size: [1024, 1024, 1024, 1024]
-
-    mlp_ratio: 4
-    qkv_bias: true
-    qk_scale: null
-    attn_drop: 0.0
-    proj_drop: 0.0
-    drop_path: 0.3
-    shuffle_orders: true
-    pre_norm: true
-    enable_rpe: false
-    enable_flash: true # 
-    upcast_attention: false
-    upcast_softmax: false
-
-    cls_mode: true # upsample
-
-    pdnorm_bn: false
-    pdnorm_ln: false
-    pdnorm_decouple: true
-    pdnorm_adaptive: false
-    pdnorm_affine: true
-    pdnorm_conditions:
-      - "nuScenes"
-      - "SemanticKITTI"
-      - "Waymo"
-
+  resolution: 32
   
+  local_pc_encoder:
+    in_channels: 3
+    out_channels: 512
+    hidden_dim: 256
+    scatter_type: mean
+    n_blocks: 5
+
+  backbone:
+    in_channels: 512
+    model_channels: 768
+    # latent_channels: 8
+    num_blocks: 12
+    num_heads: 12
+    num_head_channels: 64
+    mlp_ratio: 4
+    attn_mode: swin
+    window_size: 8
+    pe_mode: ape
+    use_fp16: false
+    use_checkpoint: true
+    qk_rms_norm: false
+

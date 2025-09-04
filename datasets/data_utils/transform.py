@@ -860,25 +860,11 @@ class GridSample(object):
         self,
         grid_size=0.05,
         points_range=None, # [min_x, max_x, min_y, max_y, min_z, max_z]
-        hash_type="fnv",
-        mode="train",
-        return_inverse=False,
-        return_grid_coord=False,
-        return_min_coord=False,
-        return_displacement=False,
-        project_displacement=False,
     ):
         self.grid_size = grid_size
         self.points_range = points_range
         assert self.points_range is not None, "points_range must be specified"
-        self.hash = self.fnv_hash_vec if hash_type == "fnv" else self.ravel_hash_vec
-        assert mode in ["train", "val", "test"]
-        self.mode = mode
-        self.return_inverse = return_inverse
-        self.return_grid_coord = return_grid_coord
-        self.return_min_coord = return_min_coord
-        self.return_displacement = return_displacement
-        self.project_displacement = project_displacement
+        
         self.min_range = np.array(self.points_range[:3])
         self.max_range = np.array(self.points_range[3:])
 
@@ -893,83 +879,11 @@ class GridSample(object):
         # min_coord = grid_coord.min(0)
         min_coord = np.floor(self.min_range / np.array(self.grid_size)).astype(int)
         grid_coord -= min_coord
-        scaled_coord -= min_coord
-
-        data_dict['sparse_shape'] = np.floor((self.max_range - self.min_range) / np.array(self.grid_size)).astype(int)
+        # data_dict['sparse_shape'] = np.floor((self.max_range - self.min_range) / np.array(self.grid_size)).astype(int)
         
-        min_coord = min_coord * np.array(self.grid_size)
-        key = self.hash(grid_coord)
-        idx_sort = np.argsort(key)
-        key_sort = key[idx_sort]
-        _, inverse, count = np.unique(key_sort, return_inverse=True, return_counts=True)
-        if self.mode == "train":  # train mode
-            idx_select = (
-                np.cumsum(np.insert(count, 0, 0)[0:-1])
-                + np.random.randint(0, count.max(), count.size) % count
-            )
-            idx_unique = idx_sort[idx_select]
-            if "sampled_index" in data_dict:
-                # for ScanNet data efficient, we need to make sure labeled point is sampled.
-                idx_unique = np.unique(
-                    np.append(idx_unique, data_dict["sampled_index"])
-                )
-                mask = np.zeros_like(data_dict["segment"]).astype(bool)
-                mask[data_dict["sampled_index"]] = True
-                data_dict["sampled_index"] = np.where(mask[idx_unique])[0]
-            data_dict = index_operator(data_dict, idx_unique)
-            if self.return_inverse:
-                data_dict["inverse"] = np.zeros_like(inverse)
-                data_dict["inverse"][idx_sort] = inverse
-            if self.return_grid_coord:
-                data_dict["grid_coord"] = grid_coord[idx_unique]
-                if "grid_coord" not in data_dict["index_valid_keys"]:
-                    data_dict["index_valid_keys"].append("grid_coord")
-            if self.return_min_coord:
-                data_dict["min_coord"] = min_coord.reshape([1, 3])
-            if self.return_displacement:
-                displacement = (
-                    scaled_coord - grid_coord - 0.5
-                )  # [0, 1] -> [-0.5, 0.5] displacement to center
-                if self.project_displacement:
-                    displacement = np.sum(
-                        displacement * data_dict["normal"], axis=-1, keepdims=True
-                    )
-                data_dict["displacement"] = displacement[idx_unique]
-                if "displacement" not in data_dict["index_valid_keys"]:
-                    data_dict["index_valid_keys"].append("displacement")
-            return data_dict
-
-        elif self.mode == "test" or "val":  # test mode
-            data_part_list = []
-            for i in range(count.max()):
-                idx_select = np.cumsum(np.insert(count, 0, 0)[0:-1]) + i % count
-                idx_part = idx_sort[idx_select]
-                data_part = index_operator(data_dict, idx_part, duplicate=True)
-                data_part["index"] = idx_part
-                if self.return_inverse:
-                    data_part["inverse"] = np.zeros_like(inverse)
-                    data_part["inverse"][idx_sort] = inverse
-                if self.return_grid_coord:
-                    data_part["grid_coord"] = grid_coord[idx_part]
-                    if "grid_coord" not in data_part["index_valid_keys"]:
-                        data_part["index_valid_keys"].append("grid_coord")
-                if self.return_min_coord:
-                    data_part["min_coord"] = min_coord.reshape([1, 3])
-                if self.return_displacement:
-                    displacement = (
-                        scaled_coord - grid_coord - 0.5
-                    )  # [0, 1] -> [-0.5, 0.5] displacement to center
-                    if self.project_displacement:
-                        displacement = np.sum(
-                            displacement * data_dict["normal"], axis=-1, keepdims=True
-                        )
-                    data_part["displacement"] = displacement[idx_part]
-                    if "displacement" not in data_part["index_valid_keys"]:
-                        data_part["index_valid_keys"].append("displacement")
-                data_part_list.append(data_part)
-            return data_part_list
-        else:
-            raise NotImplementedError
+        unique_coord = np.unique(grid_coord, axis=0)
+        data_dict['grid_coord'] = unique_coord
+        return data_dict
 
     @staticmethod
     def ravel_hash_vec(arr):
