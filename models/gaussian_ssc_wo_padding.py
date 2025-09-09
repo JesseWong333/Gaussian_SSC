@@ -124,7 +124,7 @@ class GaussianSSC(nn.Module):
         assert torch.unique(point_length).size(0) == 1, "Not all values in point_length are equal"
         points = points.reshape(batch_size, -1, 3)
         
-        sparse_pc_features = self.local_pc_encoder(points, grid_coord_w_offset, res=self.resolution, bbox_size=(-0.5, 0.5))
+        sparse_pc_features = self.local_pc_encoder(points, grid_coord_w_offset, res=self.resolution, bbox_size=(-0.5, 0.5)) # 如果给的offset_gt_grid比offset_grid更多，特征补 0 了
         sparse_tensor = sp.SparseTensor(sparse_pc_features, grid_coord_w_offset) 
         with torch.cuda.amp.autocast(dtype=torch.float16):
             feat = self.backbone(sparse_tensor)

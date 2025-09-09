@@ -20,8 +20,6 @@ def main(args):
     utils.init_distributed_mode(args)
     print("git:\n  {}\n".format(utils.get_sha()))
 
-    if args.frozen_weights is not None:
-        assert args.masks, "Frozen training is meant for segmentation only"
     print(args)
 
     device = torch.device(args.device)
@@ -71,11 +69,10 @@ def main(args):
     data_loader_val = DataLoader(dataset_val, args.batch_size, sampler=sampler_val,
                                  drop_last=False, collate_fn=dataset_val.collate_fn, num_workers=args.num_workers)
 
+    if args.pretrain is not None:
+        checkpoint = torch.load(args.pretrain, map_location='cpu')
+        model_without_ddp.load_state_dict(checkpoint['model'])
     
-    if args.frozen_weights is not None:
-        checkpoint = torch.load(args.frozen_weights, map_location='cpu')
-        model_without_ddp.detr.load_state_dict(checkpoint['model'])
-
     output_dir = Path(args.output_dir)
     if args.resume:
         if args.resume.startswith('https'):
@@ -98,7 +95,10 @@ def main(args):
 
     print("Start training")
     start_time = time.time()
-    wandbrun = wandb.init(project="gaussian_ssc", name=args.name)
+    if args.debug_mode:
+        wandbrun = None
+    else:
+        wandbrun = wandb.init(project="gaussian_ssc", name=args.name)
     for epoch in range(args.start_epoch, args.epochs):
         if args.distributed:
             sampler_train.set_epoch(epoch)

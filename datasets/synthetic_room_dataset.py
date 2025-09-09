@@ -124,10 +124,20 @@ class SyntheticRoomDataset(Dataset):
         
         # Input files
         point_cloud_paths = glob(os.path.join(path, "pointcloud", "*.npz"))
-        selected_path = random.choice(point_cloud_paths)
-        pointcloud_dict = np.load(selected_path)
+        
+        # selected_path = random.choice(point_cloud_paths)
+        # pointcloud_dict = np.load(selected_path)
+        # points = pointcloud_dict['points'].astype(np.float32)  # input point range （-0.5, 0.5）
+        
+        # 读所有的
+        
+        points_l = []
+        for selected_path in point_cloud_paths:
+            pointcloud_dict = np.load(selected_path)
+            points = pointcloud_dict['points'].astype(np.float32)  # input point range （-0.5, 0.5）
+            points_l.append(points)
+        points = np.concatenate(points_l, axis=0)
 
-        points = pointcloud_dict['points'].astype(np.float32)  # input point range （-0.5, 0.5）
         # points = (points + 0.5) * self.scale  # rescale to (0, scale)
         # normals = pointcloud_dict['normals'].astype(np.float32) # not used by now
         
@@ -157,6 +167,7 @@ class SyntheticRoomDataset(Dataset):
         data_dict = dict(
             coord = points, # (N, 3) input point cloud
             name = self.models[idx]['category'] + self.models[idx]['model'],
+            gt_grid_coord = block_coords,
             sample_points = sample_points / self.scale - 0.5, # (S, 3)
             semantics = semantics, # (S, 1)
         )
@@ -175,10 +186,10 @@ if __name__ == "__main__":
 
     transforms = [
             dict(type="SubsamplePoints", num_points=1000000, keys=["sample_points", "semantics"]), # 先采样，减少后续增广的计算量
-            dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[0., 0., 0.], p=0.5),   # 随机旋转可能造成点超过范围 
-            dict(type="RandomScale", scale=[0.9, 1.0]),
-            dict(type="RandomFlip", p=0.5),
-            dict(type="RandomJitter", sigma=10, clip=20),  # 这个就是加噪音, 
+            # dict(type="RandomRotate", angle=[-1, 1], axis="z", center=[0., 0., 0.], p=0.5),   # 随机旋转可能造成点超过范围 
+            # dict(type="RandomScale", scale=[0.9, 1.0]),
+            # dict(type="RandomFlip", p=0.5),
+            # dict(type="RandomJitter", sigma=10, clip=20),  # 这个就是加噪音, 
             dict(type="FilterPointCloud", points_range=[-0.5, -0.5, -0.5, 0.5, 0.5, 0.5]), # 过滤掉范围外的点
             dict(type="SubsamplePoints", num_points=10000, keys=["coord"]), #必须要先 filter 再 subsample
             dict(
@@ -189,11 +200,12 @@ if __name__ == "__main__":
             dict(type="ToTensor"),
             dict(
                 type="Collect",
-                keys=("coord", "grid_coord", "sample_points", "semantics"),
+                keys=("coord", "grid_coord", "gt_grid_coord", "sample_points", "semantics"),
                 feat_keys=("coord",),
                 offset_keys_dict={
                     "offset": "coord",
                     "offset_grid": "grid_coord",
+                    "offset_gt_grid": "gt_grid_coord",
                     "offset_sampling": "sample_points",
                 },
             ),
@@ -210,7 +222,7 @@ if __name__ == "__main__":
     
     max_semantic = 0
     for data in tqdm(data_loader_train):
-        # print(data['coord'].shape)
+        
         pass
     print("max_semantic: {}".format(max_semantic))
        

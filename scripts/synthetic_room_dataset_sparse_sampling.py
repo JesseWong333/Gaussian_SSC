@@ -87,7 +87,7 @@ def surface_sampling(mesh_list, n_surface_points=500000):
     points = np.concatenate(points, axis=0)
     return points
 
-def get_block_mesh_dict(mesh_list, classes_list, block_size, bounds):
+def get_block_mesh_dict(mesh_list, classes_list, block_size, bounds, sampling_inside):
     block_indices_min = np.array([0, 0, 0]).astype(int)
     block_indices_max = np.ceil(np.array([bounds[3]-bounds[0], bounds[4]-bounds[1], bounds[5]-bounds[2]]) / block_size).astype(int)
     
@@ -96,21 +96,22 @@ def get_block_mesh_dict(mesh_list, classes_list, block_size, bounds):
         # get the block index touched by the mesh
         
         # step 1: get the bounding box of the mesh
-        min_coords = mesh.vertices.min(dim=1).values.cpu().numpy()[0] - np.array([bounds[0], bounds[1], bounds[2]])  # 1xNx3 -> 3 (min_x, min_y, min_z)
-        max_coords  = mesh.vertices.max(dim=1).values.cpu().numpy()[0] - - np.array([bounds[0], bounds[1], bounds[2]])  # 1xNx3 -> 3 (max_x, max_y, max_z)
-        # 
-        start_block_idx = np.floor(min_coords / block_size).astype(int)
-        end_block_idx = np.ceil(max_coords / block_size).astype(int)
-        x_coords = np.arange(start_block_idx[0], end_block_idx[0])
-        y_coords = np.arange(start_block_idx[1], end_block_idx[1])
-        z_coords = np.arange(start_block_idx[2], end_block_idx[2])
-        x_coords, y_coords, z_coords = np.meshgrid(x_coords, y_coords, z_coords, indexing='ij')
-        block_indices = np.stack([x_coords, y_coords, z_coords], axis=-1).reshape(-1, 3)
+        if sampling_inside:
+            min_coords = mesh.vertices.min(dim=1).values.cpu().numpy()[0] - np.array([bounds[0], bounds[1], bounds[2]])  # 1xNx3 -> 3 (min_x, min_y, min_z)
+            max_coords  = mesh.vertices.max(dim=1).values.cpu().numpy()[0] - - np.array([bounds[0], bounds[1], bounds[2]])  # 1xNx3 -> 3 (max_x, max_y, max_z)
+            # 
+            start_block_idx = np.floor(min_coords / block_size).astype(int)
+            end_block_idx = np.ceil(max_coords / block_size).astype(int)
+            x_coords = np.arange(start_block_idx[0], end_block_idx[0])
+            y_coords = np.arange(start_block_idx[1], end_block_idx[1])
+            z_coords = np.arange(start_block_idx[2], end_block_idx[2])
+            x_coords, y_coords, z_coords = np.meshgrid(x_coords, y_coords, z_coords, indexing='ij')
+            block_indices = np.stack([x_coords, y_coords, z_coords], axis=-1).reshape(-1, 3)
 
-        block_centers = block_indices * block_size + np.array([bounds[0], bounds[1], bounds[2]]) + block_size / 2
-        # block_centers = block_indices * block_size + block_size / 2
-        block_indices_mask, _ = mesh_contains([(class_id, mesh)], torch.from_numpy(block_centers).float().to(device=device))
-        valid_block_indices = block_indices[block_indices_mask]
+            block_centers = block_indices * block_size + np.array([bounds[0], bounds[1], bounds[2]]) + block_size / 2
+            # block_centers = block_indices * block_size + block_size / 2
+            block_indices_mask, _ = mesh_contains([(class_id, mesh)], torch.from_numpy(block_centers).float().to(device=device))
+            valid_block_indices = block_indices[block_indices_mask]
         
         # step 2: surface sampling
         # if int(class_id) in [0, 1, 2, 10, 23, 25]:
@@ -123,7 +124,10 @@ def get_block_mesh_dict(mesh_list, classes_list, block_size, bounds):
         # surface_block_indices = np.floor( surface_sampling_points / block_size).astype(int)
         surface_block_indices = np.unique(surface_block_indices, axis=0)
         
-        all_block_indices = np.unique(np.concatenate([valid_block_indices, surface_block_indices], axis=0), axis=0)
+        if sampling_inside:
+            all_block_indices = np.unique(np.concatenate([valid_block_indices, surface_block_indices], axis=0), axis=0)
+        else:
+            all_block_indices = surface_block_indices
         
         # limit sampling to the bounds
         block_indices_mask = np.all((all_block_indices >= block_indices_min) & (all_block_indices < block_indices_max), axis=1)
@@ -145,7 +149,8 @@ def batch_block_mesh_dict(block_mesh_dict):
             batch_dict[meshes] = []
         batch_dict[meshes].append(block_indice)
     return batch_dict
-def sparse_sampling(bounds, mesh_list, classes_list, voxel_size, block_resolution):
+
+def sparse_sampling(bounds, mesh_list, classes_list, voxel_size, block_resolution, sampling_inside):
     """
     :param bounds: [xmin, ymin, zmin, xmax, ymax, zmax] , min and max bound
     :param mesh_list: list of trimesh.Trimesh objects
@@ -155,7 +160,7 @@ def sparse_sampling(bounds, mesh_list, classes_list, voxel_size, block_resolutio
     """
     block_size = voxel_size * block_resolution
     
-    block_mesh_dict = get_block_mesh_dict(mesh_list, classes_list, block_size, bounds) # 记录一个 block 占据哪几个mesh
+    block_mesh_dict = get_block_mesh_dict(mesh_list, classes_list, block_size, bounds, sampling_inside) # 记录一个 block 占据哪几个mesh
     mesh_block_dict = batch_block_mesh_dict(block_mesh_dict)  # 合并同一个 block 的 mesh
     
 
@@ -188,8 +193,8 @@ def merge_meshes(mesh_list):
         )
     return out_mesh
 
-input_path = '/data/datasets/synthetic_room_dataset_with_meshes'
-output_path = '/data/datasets/synthetic_room_dataset_with_meshes'
+input_path = '/hd_cache/datasets/synthetic_room_dataset_with_meshes'
+output_path = '/hd_cache/datasets/synthetic_room_dataset_with_meshes'
 n_objects = [8, 7, 6, 5, 4] 
 
 for n in n_objects:
@@ -223,9 +228,10 @@ for n in n_objects:
                                     mesh_list=meshes,
                                     classes_list=classes,
                                     voxel_size=1/512,    # 64 block, 64*16
-                                    block_resolution=16)  
+                                    block_resolution=16,
+                                    sampling_inside=False)  
         # print("--- %s seconds ---" % (time.time() - start_time))
-        vocel_block.save(f'{output_path}/rooms_{n:02d}/{file_name}_voxel_512_res_16')
+        vocel_block.save(f'{output_path}/rooms_{n:02d}/{file_name}_voxel_512_res_16_wo_inside')
 
 # time: voxel_size=1/2000,  block_resolution=16, 115s
 # time: voxel_size=1/2000,  block_resolution=8, 108s

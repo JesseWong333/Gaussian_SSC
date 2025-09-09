@@ -1,6 +1,11 @@
-name: synthetic_room_dataset_lr_1e-4_batch_4_random_aug
+name: synthetic_room_dataset_10w_input_points
 
-output_dir: "./exp/gaussian_ssc_random_rotate"
+output_dir: "./exp/gaussian_ssc_10w_input_points"
+
+debug_mode: false
+
+# pretrain: "./exp/gaussian_ssc/checkpoint0299.pth"
+pretrain: null
 
 # basic training parameters
 world_size: 1
@@ -26,7 +31,7 @@ eval: null
 
 dataset:
   type: "synthetic_room"
-  root_path: "/data/datasets/synthetic_room_dataset_with_meshes"
+  root_path: "/hd_cache/datasets/synthetic_room_dataset_with_meshes"
   voxel_size: 1
   block_resolution: 16
   scale: 512
@@ -35,17 +40,17 @@ dataset:
       keys: ["sample_points", "semantics"]
       num_points: 1000000
 
-    - type: "RandomRotate"
-      angle: [-1, 1]
-      axis: "z"
-      center: [0., 0., 0.]
-      p: 0.5
+    # - type: "RandomRotate"
+    #   angle: [-1, 1]
+    #   axis: "z"
+    #   center: [0., 0., 0.]
+    #   p: 0.5
 
-    - type: "RandomScale"
-      scale: [0.9, 1.0]
+    # - type: "RandomScale"
+    #   scale: [0.9, 1.0]
 
-    - type: "RandomFlip"
-      p: 0.5
+    # - type: "RandomFlip"
+    #   p: 0.5
 
     # - type: "RandomJitter"
     #   sigma: 10
@@ -56,7 +61,7 @@ dataset:
 
     - type: "SubsamplePoints"
       keys: ["coord"]
-      num_points: 10000
+      num_points: 100000
 
     - type: "GridSample"
       grid_size: 0.03125 # 1/32
@@ -64,11 +69,12 @@ dataset:
    
     - type: "ToTensor"
     - type: "Collect"
-      keys: ["coord", "grid_coord", "sample_points", "semantics"]
+      keys: ["coord", "grid_coord", "gt_grid_coord", "sample_points", "semantics"]
       feat_keys: ["coord"]
       offset_keys_dict:
         offset: "coord"
         offset_grid: "grid_coord"
+        offset_gt_grid: "gt_grid_coord"
         offset_sampling: "sample_points"
 
 # model
